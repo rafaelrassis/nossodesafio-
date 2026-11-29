@@ -1,4 +1,4 @@
-import webpush from "web-push";
+import { sendNotification, setVapidDetails } from "web-push";
 import { prisma } from "./prisma";
 
 let configured = false;
@@ -8,7 +8,7 @@ function ready(): boolean {
   const priv = process.env.VAPID_PRIVATE_KEY;
   if (!pub || !priv) return false;
   if (!configured) {
-    webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "mailto:oi@nossodesafio.app", pub, priv);
+    setVapidDetails(process.env.VAPID_SUBJECT ?? "mailto:oi@nossodesafio.app", pub, priv);
     configured = true;
   }
   return true;
@@ -33,7 +33,7 @@ export async function sendTo(userIds: string[], payload: Payload): Promise<numbe
   await Promise.all(
     subs.map(async (s) => {
       try {
-        await webpush.sendNotification(
+        await sendNotification(
           { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
           JSON.stringify(payload)
         );

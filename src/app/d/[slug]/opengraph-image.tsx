@@ -8,10 +8,9 @@ export const contentType = "image/png";
 export const alt = "Nosso Desafio";
 
 /** Imagem do story: numeros agregados, nenhum dado pessoal. */
-export default async function Image(
-  { params }: { params: { slug: string } | Promise<{ slug: string }> }
-) {
-  const { slug } = await params; // Next 15 entrega sync aqui; await cobre os dois casos
+/** No Next 15 params e Promise tambem nos arquivos de metadata. */
+export default async function Image({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
   const couple = await prisma.couple.findUnique({
     where: { shareSlug: slug },
     select: { id: true },

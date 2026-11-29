@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { currentUser, unauthorized } from "@/lib/auth";
 import { sendTo } from "@/lib/push";
-
-export const EMOJIS = ["🔥", "❤️", "👏"] as const;
+import { isEmoji } from "@/lib/reactions";
 
 /** POST { emoji }: reage ao check-in do par. Toca de novo no mesmo emoji = desfaz. */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -12,8 +11,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const { id } = await ctx.params;
 
   const { emoji } = (await req.json()) as { emoji?: string };
-  if (!emoji || !EMOJIS.includes(emoji as (typeof EMOJIS)[number]))
-    return NextResponse.json({ error: "Emoji invalido" }, { status: 400 });
+  if (!isEmoji(emoji)) return NextResponse.json({ error: "Emoji invalido" }, { status: 400 });
 
   const checkIn = await prisma.checkIn.findUnique({
     where: { id },

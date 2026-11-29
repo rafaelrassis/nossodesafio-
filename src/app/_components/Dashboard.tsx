@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { PREMIUM_PACKS, PRESETS } from "@/lib/presets";
+import { EMOJIS } from "@/lib/reactions";
 
-const EMOJIS = ["🔥", "❤️", "👏"] as const;
 const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
 
 type Reaction = { emoji: string; userId: string };
