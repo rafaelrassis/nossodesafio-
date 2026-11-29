@@ -3,6 +3,8 @@ import { addDays, dayEndsAt, daysBetween, hourMinute, today } from "./day";
 
 /** Regra do app: nao existe streak solo. O dia so conta com os dois dentro. */
 export const MIN_MEMBERS = 2;
+/** Hora padrao do lembrete quando o desafio nao define uma. */
+export const DEFAULT_REMINDER_HOUR = 21;
 /** Ganha 1 freeze a cada 15 dias de streak, ate o teto. */
 const FREEZE_EVERY = 15;
 const FREEZE_MAX = 3;
@@ -43,11 +45,15 @@ export async function coupleProgress(coupleId: string) {
   ]);
 
   const totalDays = agg._sum.completedDays ?? 0;
+  const bestStreakEver = agg._max.bestStreak ?? 0;
+
   return {
     totalDays,
-    bestStreakEver: agg._max.bestStreak ?? 0,
+    bestStreakEver,
     challengesDone,
     reactions,
+    // pontuacao do casal: dia junto vale muito, reciprocidade vale pouco mas conta
+    score: totalDays * 10 + bestStreakEver * 5 + reactions,
     level: levelFor(totalDays),
   };
 }
@@ -95,7 +101,14 @@ export async function resolveChallenge(challengeId: string) {
       where: { challengeId, day: { gte: from, lte: to } },
       _count: { userId: true },
     });
-    const byDay = new Map(rows.map((r) => [r.day, r._count.userId]));
+    const byDay = new Map<string, number>(rows.map((r) => [r.day, r._count.userId]));
+
+    // freeze nao e mais automatico: so vale o dia que o casal pediu
+    const asked = await tx.freeze.findMany({
+      where: { challengeId, day: { gte: from, lte: to } },
+      select: { day: true },
+    });
+    const frozen = new Set<string>(asked.map((f: { day: string }) => f.day));
 
     let { currentStreak, bestStreak, completedDays, freezesLeft } = ch;
 
@@ -108,8 +121,8 @@ export async function resolveChallenge(challengeId: string) {
         completedDays += 1;
         if (currentStreak > bestStreak) bestStreak = currentStreak;
         if (currentStreak % FREEZE_EVERY === 0 && freezesLeft < FREEZE_MAX) freezesLeft += 1;
-      } else if (freezesLeft > 0 && currentStreak > 0) {
-        freezesLeft -= 1; // congela: mantem a streak, nao conta o dia
+      } else if (frozen.has(day) && freezesLeft > 0 && currentStreak > 0) {
+        freezesLeft -= 1; // congelado por escolha do casal: mantem a streak
       } else {
         currentStreak = 0;
       }
@@ -160,11 +173,16 @@ export async function todayState(challengeId: string) {
 
   const solo = members.length < MIN_MEMBERS;
   const allIn = members.every((m) => m.checkedIn);
+  const frozen = !!(await prisma.freeze.findUnique({
+    where: { challengeId_day: { challengeId, day } },
+    select: { id: true },
+  }));
 
   return {
     day,
     endsAt: dayEndsAt(day, tz),
     solo,
+    frozen,
     members,
     dayComplete: !solo && allIn,
     atRisk: !solo && !allIn && ch.currentStreak > 0,

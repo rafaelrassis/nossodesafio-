@@ -67,3 +67,10 @@ export function hourMinute(at: Date, timezone = "America/Sao_Paulo"): string {
     timeZone: timezone, hour: "2-digit", minute: "2-digit", hour12: false,
   }).format(at);
 }
+
+/** Hora local (0-23) no fuso do casal — usada pelo cron de lembrete. */
+export function localHour(timezone = "America/Sao_Paulo", at = new Date()): number {
+  return Number(
+    new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", hour12: false }).format(at)
+  ) % 24;
+}

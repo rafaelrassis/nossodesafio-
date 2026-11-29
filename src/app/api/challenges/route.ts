@@ -6,6 +6,7 @@ import {
   resolveChallenge, todayState, weekScore,
 } from "@/lib/streak";
 import { today, weekStart } from "@/lib/day";
+import { isPremiumTitle } from "@/lib/presets";
 
 /** GET: desafios do casal, com streak apurada e estado de hoje */
 export async function GET() {
@@ -48,6 +49,13 @@ export async function POST(req: Request) {
   const body = await req.json();
   if (!body.title) return NextResponse.json({ error: "Titulo obrigatorio" }, { status: 400 });
 
+  // gating no servidor: o cliente nao decide o plano
+  if (isPremiumTitle(body.title) && user.couple?.plan !== "PREMIUM")
+    return NextResponse.json({ error: "Pacote pago", upgrade: true }, { status: 402 });
+
+  const title = String(body.title).trim().slice(0, 80);
+  const durationDays = Math.min(Math.max(Number(body.durationDays) || 30, 1), 365);
+
   // o freeze inicial e o que o casal carrega de um desafio pro outro
   const { level } = await coupleProgress(user.coupleId);
 
@@ -55,10 +63,10 @@ export async function POST(req: Request) {
     data: {
       coupleId: user.coupleId,
       freezesLeft: level.freezes,
-      title: body.title,
+      title,
       description: body.description ?? null,
       category: body.category ?? "CUSTOM",
-      durationDays: Number(body.durationDays) || 30,
+      durationDays,
       startDay: body.startDay ?? today(user.couple?.timezone),
     },
   });

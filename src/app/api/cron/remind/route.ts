@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { MIN_MEMBERS, todayState } from "@/lib/streak";
+import { DEFAULT_REMINDER_HOUR, MIN_MEMBERS, todayState } from "@/lib/streak";
+import { localHour } from "@/lib/day";
 import { hoursLeft, sendTo } from "@/lib/push";
 
 function authorized(req: Request): boolean {
@@ -17,15 +18,26 @@ export async function GET(req: Request) {
   if (!authorized(req)) return NextResponse.json({ error: "Nao autorizado" }, { status: 401 });
 
   const list = await prisma.challenge.findMany({
-    where: { status: "ACTIVE" },
-    select: { id: true, title: true, currentStreak: true },
+    where: { status: "ACTIVE", archivedAt: null },
+    select: {
+      id: true, title: true, currentStreak: true, reminderHour: true,
+      couple: { select: { timezone: true } },
+    },
   });
+
+  // CRON_HOURLY=1 + cron de hora em hora (plano Pro) respeita reminderHour.
+  // No Hobby o cron roda 1x/dia: ignora o horario e avisa todo mundo que deve.
+  const hourly = process.env.CRON_HOURLY === "1";
 
   let notified = 0;
 
   for (const ch of list) {
+    if (hourly && localHour(ch.couple.timezone) !== (ch.reminderHour ?? DEFAULT_REMINDER_HOUR))
+      continue;
+
     const state = await todayState(ch.id);
-    if (state.solo || state.dayComplete || state.members.length < MIN_MEMBERS) continue;
+    if (state.solo || state.dayComplete || state.frozen) continue;
+    if (state.members.length < MIN_MEMBERS) continue;
 
     const pendentes = state.members.filter((m) => !m.checkedIn);
     const quemBateu = state.members.find((m) => m.checkedIn);

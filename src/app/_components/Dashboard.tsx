@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { PRESETS } from "@/lib/presets";
+import { PREMIUM_PACKS, PRESETS } from "@/lib/presets";
 
 const EMOJIS = ["🔥", "❤️", "👏"] as const;
 const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
@@ -29,13 +29,18 @@ type Challenge = {
   completedDays: number;
   durationDays: number;
   freezesLeft: number;
+  reminderHour: number | null;
   today: {
-    day: string; endsAt: string; solo: boolean;
+    day: string; endsAt: string; solo: boolean; frozen: boolean;
     members: Member[]; dayComplete: boolean; atRisk: boolean;
   };
   history: HistoryDay[];
 };
-type Couple = { id: string; inviteCode: string; members: { id: string; name: string }[] };
+type Couple = {
+  id: string; inviteCode: string; timezone: string;
+  plan: "FREE" | "PREMIUM"; shareSlug: string | null;
+  members: { id: string; name: string }[];
+};
 type User = { id: string; name: string; coupleId: string | null };
 
 export default function Dashboard() {
@@ -44,6 +49,8 @@ export default function Dashboard() {
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [week, setWeek] = useState<WeekRow[]>([]);
   const [progress, setProgress] = useState<Progress | null>(null);
+  const [timezones, setTimezones] = useState<string[]>([]);
+  const [custom, setCustom] = useState({ title: "", durationDays: 30 });
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [pushOn, setPushOn] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,6 +75,7 @@ export default function Dashboard() {
     if (!user) return;
     const c = await api("/api/couple").then((r) => r.json());
     setCouple(c.couple);
+    setTimezones(c.timezones ?? []);
     if (c.couple) {
       const d = await api("/api/challenges").then((r) => r.json());
       setChallenges(d.challenges ?? []);
@@ -329,9 +337,31 @@ export default function Dashboard() {
               {me?.checkedIn ? "Desfazer check-in" : "Bater o dia"}
             </button>
 
+            {!c.today.dayComplete && !c.today.solo && (c.today.frozen || c.freezesLeft > 0) && (
+              <button
+                style={{ ...chip, width: "100%", marginBottom: 8, padding: 10 }}
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    const res = await api(`/api/challenges/${c.id}/freeze`, {
+                      method: c.today.frozen ? "DELETE" : "POST",
+                    });
+                    if (!res.ok) alert((await res.json()).error);
+                    refresh();
+                  })
+                }
+              >
+                {c.today.frozen ? "❄️ Dia congelado — desfazer" : `❄️ Usar nosso freeze hoje (${c.freezesLeft})`}
+              </button>
+            )}
+
             <Heatmap days={c.history} />
 
-            {c.today.solo ? (
+            {c.today.frozen ? (
+              <p style={{ fontSize: 12, color: "#0369a1", margin: "8px 0 0" }}>
+                Hoje está congelado: a streak fica de pé mesmo sem o check-in dos dois.
+              </p>
+            ) : c.today.solo ? (
               <p style={{ fontSize: 12, color: "#9a3412", margin: "8px 0 0" }}>
                 Sozinho o dia não conta. Chame seu par com o código acima.
               </p>
@@ -349,9 +379,47 @@ export default function Dashboard() {
               </p>
             ) : c.today.atRisk ? (
               <p style={{ fontSize: 12, color: "#c2410c", margin: "8px 0 0" }}>
-                A streak de {c.currentStreak} dias cai se vocês não baterem hoje.
+                A streak de {c.currentStreak} dias cai se vocês não baterem hoje
+                {c.freezesLeft > 0 ? " — ou usem o freeze." : "."}
               </p>
             ) : null}
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12 }}>
+              <label style={{ fontSize: 12, color: "#888" }}>
+                lembrete{" "}
+                <select
+                  value={c.reminderHour ?? 21}
+                  disabled={busy}
+                  onChange={(e) =>
+                    run(async () => {
+                      await api(`/api/challenges/${c.id}`, {
+                        method: "PATCH",
+                        body: JSON.stringify({ reminderHour: Number(e.target.value) }),
+                      });
+                      refresh();
+                    })
+                  }
+                  style={{ fontSize: 12, padding: "2px 4px", borderRadius: 6, border: "1px solid #ddd" }}
+                >
+                  {Array.from({ length: 24 }, (_, h) => (
+                    <option key={h} value={h}>{String(h).padStart(2, "0")}h</option>
+                  ))}
+                </select>
+              </label>
+              <button
+                style={{ fontSize: 12, color: "#999", background: "none", border: "none", cursor: "pointer", padding: 0 }}
+                disabled={busy}
+                onClick={() => {
+                  if (!confirm(`Encerrar "${c.title}"? A streak atual é perdida.`)) return;
+                  run(async () => {
+                    await api(`/api/challenges/${c.id}/abandon`, { method: "POST" });
+                    refresh();
+                  });
+                }}
+              >
+                encerrar
+              </button>
+            </div>
           </section>
         );
       })}
@@ -400,17 +468,146 @@ export default function Dashboard() {
         ))}
       </div>
 
-      <button
-        style={{ ...chip, marginTop: 24, color: "#999", border: "none", background: "none", padding: 0, fontSize: 12 }}
-        onClick={() =>
+      <form
+        style={{ display: "flex", gap: 8, marginTop: 12 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!custom.title.trim()) return;
           run(async () => {
-            await api("/api/me", { method: "DELETE" });
-            location.reload();
-          })
-        }
+            await api("/api/challenges", {
+              method: "POST",
+              body: JSON.stringify({ ...custom, title: custom.title.trim(), category: "CUSTOM" }),
+            });
+            setCustom({ title: "", durationDays: 30 });
+            refresh();
+          });
+        }}
       >
-        sair deste device
-      </button>
+        <input
+          value={custom.title}
+          onChange={(e) => setCustom((v) => ({ ...v, title: e.target.value }))}
+          placeholder="ou crie o seu..."
+          maxLength={80}
+          style={{ flex: 1, padding: 10, fontSize: 14, borderRadius: 10, border: "1px solid #ddd" }}
+        />
+        <select
+          value={custom.durationDays}
+          onChange={(e) => setCustom((v) => ({ ...v, durationDays: Number(e.target.value) }))}
+          style={{ padding: 10, fontSize: 14, borderRadius: 10, border: "1px solid #ddd" }}
+        >
+          {[7, 14, 21, 30, 60, 90].map((d) => (
+            <option key={d} value={d}>{d}d</option>
+          ))}
+        </select>
+        <button type="submit" disabled={busy || !custom.title.trim()} style={{ ...chip, fontWeight: 600 }}>
+          criar
+        </button>
+      </form>
+
+      <h2 style={{ fontSize: 16, marginTop: 28 }}>
+        Pacotes {couple.plan === "FREE" && <span style={{ fontSize: 12, color: "#999" }}>· 🔒 pagos</span>}
+      </h2>
+      {PREMIUM_PACKS.map((pack) => (
+        <section key={pack.name} style={{ ...card(false), padding: 12 }}>
+          <strong style={{ fontSize: 14 }}>{pack.name}</strong>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+            {pack.presets.map((pr) => (
+              <button
+                key={pr.title}
+                style={{ ...chip, opacity: couple.plan === "FREE" ? 0.6 : 1 }}
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    const res = await api("/api/challenges", {
+                      method: "POST",
+                      body: JSON.stringify({
+                        title: pr.title, category: pr.category, durationDays: pr.durationDays,
+                      }),
+                    });
+                    if (res.status === 402) {
+                      const b = await api("/api/billing/checkout", { method: "POST" }).then((r) => r.json());
+                      return alert(b.detail ?? "Pacote pago.");
+                    }
+                    refresh();
+                  })
+                }
+              >
+                {couple.plan === "FREE" ? "🔒 " : ""}{pr.title} · {pr.durationDays}d
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+
+      <section style={{ ...card(false), marginTop: 24 }}>
+        <strong style={{ fontSize: 14 }}>Ajustes</strong>
+
+        <label style={{ display: "block", fontSize: 13, color: "#666", marginTop: 12 }}>
+          Fuso da dupla (define quando o dia vira)
+          <select
+            value={couple.timezone}
+            disabled={busy}
+            onChange={(e) =>
+              run(async () => {
+                if (!confirm("Mudar o fuso altera quando o dia vira. Confirmar?")) return;
+                await api("/api/couple", { method: "PATCH", body: JSON.stringify({ timezone: e.target.value }) });
+                refresh();
+              })
+            }
+            style={{ display: "block", width: "100%", padding: 10, marginTop: 6, borderRadius: 10, border: "1px solid #ddd" }}
+          >
+            {(timezones.length ? timezones : [couple.timezone]).map((tz) => (
+              <option key={tz} value={tz}>{tz}</option>
+            ))}
+          </select>
+        </label>
+
+        <div style={{ marginTop: 14 }}>
+          <p style={{ fontSize: 13, color: "#666", margin: "0 0 6px" }}>
+            Cartão público (só números: nível, dias, recorde — sem nomes nem notas)
+          </p>
+          {couple.shareSlug ? (
+            <>
+              <input
+                readOnly
+                value={`${typeof location !== "undefined" ? location.origin : ""}/d/${couple.shareSlug}`}
+                onFocus={(e) => e.currentTarget.select()}
+                style={{ width: "100%", padding: 10, fontSize: 13, borderRadius: 10, border: "1px solid #ddd", boxSizing: "border-box" }}
+              />
+              <button
+                style={{ ...chip, marginTop: 8 }}
+                disabled={busy}
+                onClick={() => run(async () => { await api("/api/couple/share", { method: "DELETE" }); refresh(); })}
+              >
+                desligar link
+              </button>
+            </>
+          ) : (
+            <button
+              style={{ ...chip }}
+              disabled={busy}
+              onClick={() => run(async () => { await api("/api/couple/share", { method: "POST" }); refresh(); })}
+            >
+              gerar link público
+            </button>
+          )}
+        </div>
+      </section>
+
+      <p style={{ marginTop: 20, display: "flex", gap: 16 }}>
+        <a href="/historico" style={{ fontSize: 13, color: "#e11d48" }}>Nossos recordes →</a>
+        <button
+          style={{ color: "#999", border: "none", background: "none", padding: 0, fontSize: 12, cursor: "pointer" }}
+          onClick={() =>
+            run(async () => {
+              await api("/api/me", { method: "DELETE" });
+              location.reload();
+            })
+          }
+        >
+          sair deste device
+        </button>
+      </p>
     </>
   );
 }

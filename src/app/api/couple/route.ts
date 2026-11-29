@@ -13,7 +13,27 @@ export async function GET() {
     where: { id: user.coupleId },
     include: { members: { select: { id: true, name: true } } },
   });
-  return NextResponse.json({ couple });
+  return NextResponse.json({ couple, timezones: TIMEZONES });
+}
+
+const TIMEZONES = [
+  "America/Sao_Paulo", "America/Manaus", "America/Belem", "America/Fortaleza",
+  "America/Rio_Branco", "America/Noronha", "America/New_York", "America/Los_Angeles",
+  "Europe/Lisbon", "Europe/London", "Europe/Madrid", "UTC",
+];
+
+/** PATCH { timezone }: o fuso define quando o dia vira pros dois. */
+export async function PATCH(req: Request) {
+  const user = await currentUser();
+  if (!user) return unauthorized();
+  if (!user.coupleId) return NextResponse.json({ error: "Sem casal" }, { status: 400 });
+
+  const { timezone } = (await req.json()) as { timezone?: string };
+  if (!timezone || !TIMEZONES.includes(timezone))
+    return NextResponse.json({ error: "Fuso nao suportado", options: TIMEZONES }, { status: 400 });
+
+  await prisma.couple.update({ where: { id: user.coupleId }, data: { timezone } });
+  return NextResponse.json({ ok: true, timezone, options: TIMEZONES });
 }
 
 /** POST: cria o casal e gera o codigo de convite */

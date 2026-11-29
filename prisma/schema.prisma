@@ -16,6 +16,7 @@ model User {
   checkIns  CheckIn[]
   reactions Reaction[]
   pushSubs  PushSubscription[]
+  freezes   Freeze[]
   createdAt DateTime  @default(now())
 
   @@index([coupleId])
@@ -25,9 +26,17 @@ model Couple {
   id         String      @id @default(cuid())
   inviteCode String      @unique
   timezone   String      @default("America/Sao_Paulo")
+  plan       Plan        @default(FREE)
+  // slug opt-in do cartao publico; null = nada compartilhado
+  shareSlug  String?     @unique
   startedAt  DateTime    @default(now())
   members    User[]
   challenges Challenge[]
+}
+
+enum Plan {
+  FREE
+  PREMIUM
 }
 
 enum ChallengeStatus {
@@ -66,8 +75,11 @@ model Challenge {
   lastResolvedDay String?
   // desafio tirado da tela depois do fechamento (nao apaga o historico)
   archivedAt      DateTime?
+  // hora local (0-23) do lembrete; null = 21h
+  reminderHour    Int?
 
   checkIns  CheckIn[]
+  freezes   Freeze[]
   createdAt DateTime  @default(now())
 
   @@index([coupleId, status])
@@ -114,4 +126,18 @@ model PushSubscription {
   createdAt DateTime @default(now())
 
   @@index([userId])
+}
+
+/** Freeze pedido pelo casal pra um dia especifico. Sem pedido, o dia falho zera. */
+model Freeze {
+  id            String    @id @default(cuid())
+  challengeId   String
+  challenge     Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  day           String
+  requestedById String
+  requestedBy   User      @relation(fields: [requestedById], references: [id], onDelete: Cascade)
+  createdAt     DateTime  @default(now())
+
+  @@unique([challengeId, day])
+  @@index([challengeId])
 }
