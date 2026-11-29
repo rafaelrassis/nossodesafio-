@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { PRESETS } from "@/lib/presets";
 
-type Member = { id: string; name: string; checkedIn: boolean };
-type HistoryDay = { day: string; done: number; total: number; isToday: boolean };
+type Member = { id: string; name: string; checkedIn: boolean; at: string | null };
+type HistoryDay = { day: string; done: number; total: number; counts: boolean; isToday: boolean };
 type WeekRow = { userId: string; checkIns: number };
 type Challenge = {
   id: string;
@@ -14,7 +14,10 @@ type Challenge = {
   completedDays: number;
   durationDays: number;
   freezesLeft: number;
-  today: { day: string; members: Member[]; dayComplete: boolean; atRisk: boolean };
+  today: {
+    day: string; endsAt: string; solo: boolean;
+    members: Member[]; dayComplete: boolean; atRisk: boolean;
+  };
   history: HistoryDay[];
 };
 type Couple = { id: string; inviteCode: string; members: { id: string; name: string }[] };
@@ -27,6 +30,7 @@ export default function Dashboard() {
   const [couple, setCouple] = useState<Couple | null>(null);
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [week, setWeek] = useState<WeekRow[]>([]);
+  const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -61,6 +65,12 @@ export default function Dashboard() {
   }, [user, api]);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  // contador de virada do dia
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
 
   async function run<T>(fn: () => Promise<T>) {
     setBusy(true);
@@ -145,8 +155,12 @@ export default function Dashboard() {
               {c.freezesLeft > 0 && " · ❄️ 1 freeze"}
             </p>
             <div style={{ display: "flex", gap: 10, fontSize: 13, marginBottom: 10 }}>
-              <span>{me?.checkedIn ? "✅" : "⬜"} você</span>
-              <span>{partner ? `${partner.checkedIn ? "✅" : "⬜"} ${partner.name}` : "⏳ aguardando seu par"}</span>
+              <span>{me?.checkedIn ? "✅" : "⬜"} você{me?.at ? ` ${me.at}` : ""}</span>
+              <span>
+                {partner
+                  ? `${partner.checkedIn ? "✅" : "⬜"} ${partner.name}${partner.at ? ` ${partner.at}` : ""}`
+                  : "⏳ aguardando seu par"}
+              </span>
             </div>
             <button
               style={btn(!!me?.checkedIn)}
@@ -164,11 +178,23 @@ export default function Dashboard() {
               {me?.checkedIn ? "Desfazer check-in" : "Bater o dia"}
             </button>
             <Heatmap days={c.history} />
-            {c.today.atRisk && !me?.checkedIn && (
+            {c.today.solo ? (
+              <p style={{ fontSize: 12, color: "#9a3412", margin: "8px 0 0" }}>
+                Sozinho o dia não conta. Chame seu par com o código acima.
+              </p>
+            ) : partner?.checkedIn && !me?.checkedIn ? (
+              <p style={{ fontSize: 13, color: "#c2410c", margin: "8px 0 0", fontWeight: 600 }}>
+                {partner.name} bateu {partner.at} — falta você · {timeLeft(c.today.endsAt, now)} pra virar o dia
+              </p>
+            ) : me?.checkedIn && partner && !partner.checkedIn ? (
+              <p style={{ fontSize: 12, color: "#666", margin: "8px 0 0" }}>
+                Você já bateu. Falta {partner.name} · {timeLeft(c.today.endsAt, now)}
+              </p>
+            ) : c.today.atRisk ? (
               <p style={{ fontSize: 12, color: "#c2410c", margin: "8px 0 0" }}>
                 A streak de {c.currentStreak} dias cai se vocês não baterem hoje.
               </p>
-            )}
+            ) : null}
           </section>
         );
       })}
@@ -212,6 +238,14 @@ export default function Dashboard() {
   );
 }
 
+function timeLeft(endsAt: string, now: number): string {
+  const ms = new Date(endsAt).getTime() - now;
+  if (ms <= 0) return "acabando";
+  const h = Math.floor(ms / 3_600_000);
+  const m = Math.floor((ms % 3_600_000) / 60_000);
+  return h > 0 ? `${h}h${String(m).padStart(2, "0")}` : `${m}min`;
+}
+
 function Heatmap({ days }: { days: HistoryDay[] }) {
   if (!days.length) return null;
   return (
@@ -222,7 +256,7 @@ function Heatmap({ days }: { days: HistoryDay[] }) {
           title={`${d.day} — ${d.done}/${d.total}`}
           style={{
             width: 13, height: 13, borderRadius: 3,
-            background: d.total > 0 && d.done >= d.total ? "#e11d48" : d.done > 0 ? "#fbcfe8" : "#f1f1f1",
+            background: d.counts ? "#e11d48" : d.done > 0 ? "#fbcfe8" : "#f1f1f1",
             outline: d.isToday ? "2px solid #9ca3af" : undefined,
             outlineOffset: 1,
           }}

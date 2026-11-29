@@ -35,3 +35,35 @@ export function weekStart(day: string): string {
   const dow = dt.getUTCDay(); // 0 = domingo
   return addDays(day, -((dow + 6) % 7)); // segunda
 }
+
+function tzOffsetMinutes(at: Date, timezone: string): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone, hour12: false,
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+    })
+      .formatToParts(at)
+      .filter((p) => p.type !== "literal")
+      .map((p) => [p.type, p.value])
+  ) as Record<string, string>;
+
+  const asUTC = Date.UTC(
+    +parts.year, +parts.month - 1, +parts.day,
+    +parts.hour % 24, +parts.minute, +parts.second
+  );
+  return (asUTC - at.getTime()) / 60000;
+}
+
+/** Instante real (ISO) em que o dia local termina — base do contador de virada. */
+export function dayEndsAt(day: string, timezone = "America/Sao_Paulo"): string {
+  const wall = new Date(`${addDays(day, 1)}T00:00:00Z`);
+  return new Date(wall.getTime() - tzOffsetMinutes(wall, timezone) * 60000).toISOString();
+}
+
+/** HH:MM do instante no fuso do casal. */
+export function hourMinute(at: Date, timezone = "America/Sao_Paulo"): string {
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: timezone, hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(at);
+}

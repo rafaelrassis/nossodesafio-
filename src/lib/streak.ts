@@ -1,82 +1,105 @@
 import { prisma } from "./prisma";
-import { addDays, daysBetween, today } from "./day";
+import { addDays, dayEndsAt, daysBetween, hourMinute, today } from "./day";
+
+/** Regra do app: nao existe streak solo. O dia so conta com os dois dentro. */
+export const MIN_MEMBERS = 2;
+/** Ganha 1 freeze a cada 15 dias de streak, ate o teto. */
+const FREEZE_EVERY = 15;
+const FREEZE_MAX = 2;
 
 /**
  * Nucleo do produto: a streak e COMPARTILHADA.
- * Um dia so conta se TODOS os membros do casal fizeram check-in nele.
+ * Um dia so conta se TODOS os membros do casal fizeram check-in nele
+ * — e so se o casal tiver os dois membros.
  * Se um falhar, a streak zera (ou gasta um freeze, se houver).
  *
  * Idempotente: so apura dias fechados (ate ontem) e nunca reapura
- * o que ja passou por `lastResolvedDay`.
+ * o que ja passou por `lastResolvedDay`. Roda em transacao pra dois
+ * GETs simultaneos nao apurarem o mesmo dia duas vezes.
  */
 export async function resolveChallenge(challengeId: string) {
-  const ch = await prisma.challenge.findUniqueOrThrow({
-    where: { id: challengeId },
-    include: { couple: { select: { timezone: true, members: { select: { id: true } } } } },
-  });
+  return prisma.$transaction(async (tx) => {
+    const ch = await tx.challenge.findUniqueOrThrow({
+      where: { id: challengeId },
+      include: { couple: { select: { timezone: true, members: { select: { id: true } } } } },
+    });
 
-  if (ch.status !== "ACTIVE") return ch;
+    if (ch.status !== "ACTIVE") return ch;
 
-  const tz = ch.couple.timezone;
-  const memberCount = ch.couple.members.length;
-  const todayKey = today(tz);
-  const yesterday = addDays(todayKey, -1);
-  const endDay = addDays(ch.startDay, ch.durationDays - 1);
+    const tz = ch.couple.timezone;
+    const memberCount = ch.couple.members.length;
+    const todayKey = today(tz);
+    const yesterday = addDays(todayKey, -1);
+    const endDay = addDays(ch.startDay, ch.durationDays - 1);
 
-  const from = ch.lastResolvedDay ? addDays(ch.lastResolvedDay, 1) : ch.startDay;
-  const to = yesterday < endDay ? yesterday : endDay;
-  if (from > to) return ch;
+    const from = ch.lastResolvedDay ? addDays(ch.lastResolvedDay, 1) : ch.startDay;
+    const to = yesterday < endDay ? yesterday : endDay;
+    if (from > to) return ch;
 
-  const rows = await prisma.checkIn.groupBy({
-    by: ["day"],
-    where: { challengeId, day: { gte: from, lte: to } },
-    _count: { userId: true },
-  });
-  const byDay = new Map(rows.map((r) => [r.day, r._count.userId]));
+    const rows = await tx.checkIn.groupBy({
+      by: ["day"],
+      where: { challengeId, day: { gte: from, lte: to } },
+      _count: { userId: true },
+    });
+    const byDay = new Map(rows.map((r) => [r.day, r._count.userId]));
 
-  let { currentStreak, bestStreak, completedDays, freezesLeft } = ch;
+    let { currentStreak, bestStreak, completedDays, freezesLeft } = ch;
 
-  for (const day of daysBetween(from, to)) {
-    const done = byDay.get(day) ?? 0;
-    const bothIn = memberCount > 0 && done >= memberCount;
+    for (const day of daysBetween(from, to)) {
+      const done = byDay.get(day) ?? 0;
+      const dayCounts = memberCount >= MIN_MEMBERS && done >= memberCount;
 
-    if (bothIn) {
-      currentStreak += 1;
-      completedDays += 1;
-      if (currentStreak > bestStreak) bestStreak = currentStreak;
-    } else if (freezesLeft > 0 && currentStreak > 0) {
-      freezesLeft -= 1; // congela: mantem a streak, nao conta o dia
-    } else {
-      currentStreak = 0;
+      if (dayCounts) {
+        currentStreak += 1;
+        completedDays += 1;
+        if (currentStreak > bestStreak) bestStreak = currentStreak;
+        if (currentStreak % FREEZE_EVERY === 0 && freezesLeft < FREEZE_MAX) freezesLeft += 1;
+      } else if (freezesLeft > 0 && currentStreak > 0) {
+        freezesLeft -= 1; // congela: mantem a streak, nao conta o dia
+      } else {
+        currentStreak = 0;
+      }
     }
-  }
 
-  const status = to >= endDay ? "COMPLETED" : ch.status;
+    const status = to >= endDay ? "COMPLETED" : ch.status;
 
-  return prisma.challenge.update({
-    where: { id: challengeId },
-    data: { currentStreak, bestStreak, completedDays, freezesLeft, lastResolvedDay: to, status },
+    return tx.challenge.update({
+      where: { id: challengeId },
+      data: { currentStreak, bestStreak, completedDays, freezesLeft, lastResolvedDay: to, status },
+    });
   });
 }
 
-/** Estado do dia de hoje: quem ja bateu e quem esta devendo. */
+/** Estado do dia de hoje: quem ja bateu, a que hora, e quanto falta pra virar. */
 export async function todayState(challengeId: string) {
   const ch = await prisma.challenge.findUniqueOrThrow({
     where: { id: challengeId },
     include: { couple: { select: { timezone: true, members: { select: { id: true, name: true } } } } },
   });
-  const day = today(ch.couple.timezone);
+
+  const tz = ch.couple.timezone;
+  const day = today(tz);
   const done = await prisma.checkIn.findMany({
     where: { challengeId, day },
-    select: { userId: true },
+    select: { userId: true, createdAt: true },
   });
-  const doneIds = new Set(done.map((c) => c.userId));
+  const at = new Map(done.map((c) => [c.userId, hourMinute(c.createdAt, tz)]));
+
+  const members = ch.couple.members.map((m) => ({
+    ...m,
+    checkedIn: at.has(m.id),
+    at: at.get(m.id) ?? null,
+  }));
+  const solo = members.length < MIN_MEMBERS;
+  const allIn = members.every((m) => m.checkedIn);
 
   return {
     day,
-    members: ch.couple.members.map((m) => ({ ...m, checkedIn: doneIds.has(m.id) })),
-    dayComplete: ch.couple.members.every((m) => doneIds.has(m.id)),
-    atRisk: !ch.couple.members.every((m) => doneIds.has(m.id)) && ch.currentStreak > 0,
+    endsAt: dayEndsAt(day, tz),
+    solo,
+    members,
+    dayComplete: !solo && allIn,
+    atRisk: !solo && !allIn && ch.currentStreak > 0,
   };
 }
 
@@ -114,6 +137,7 @@ export async function challengeHistory(challengeId: string) {
     day,
     done: byDay.get(day) ?? 0,
     total,
+    counts: total >= MIN_MEMBERS && (byDay.get(day) ?? 0) >= total,
     isToday: day === todayKey,
   }));
 }
