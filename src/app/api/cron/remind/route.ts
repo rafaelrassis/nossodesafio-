@@ -41,6 +41,7 @@ export async function GET(req: Request) {
       body,
       tag: `remind-${ch.id}`,
       url: "/",
+      challengeId: ch.id,
     });
   }
 

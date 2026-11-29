@@ -31,6 +31,11 @@ pra recuperar conta em outro device.
 - cron da noite (`/api/cron/remind`, 21:00 BRT) — só pra quem está devendo;
 - a streak cai (`/api/cron/resolve`).
 
+A notificação que carrega `challengeId` mostra o botão **"Bater agora"**:
+o service worker faz o check-in com o cookie de sessão do próprio device
+(nenhum token viaja no payload) e responde com uma notificação de
+confirmação. iOS ignora `actions` — degrada pro clique normal.
+
 Sem as chaves VAPID nada é enviado (no-op silencioso), o resto funciona.
 
 ## Cron (Vercel)

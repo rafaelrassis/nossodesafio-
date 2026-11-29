@@ -40,6 +40,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       body: `${challenge.title} — falta você, ${hoursLeft(state.endsAt)} pra virar o dia.`,
       tag: `checkin-${id}`,
       url: "/",
+      challengeId: id,
     });
   }
 

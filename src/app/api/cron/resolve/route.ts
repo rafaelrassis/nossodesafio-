@@ -39,6 +39,7 @@ export async function GET(req: Request) {
         body: `${ch.title}: ${ch.currentStreak} dias perdidos. Comecem de novo hoje.`,
         tag: `broken-${ch.id}`,
         url: "/",
+        challengeId: ch.id,
       });
     }
   }

@@ -14,7 +14,14 @@ function ready(): boolean {
   return true;
 }
 
-type Payload = { title: string; body: string; url?: string; tag?: string };
+type Payload = {
+  title: string;
+  body: string;
+  url?: string;
+  tag?: string;
+  /** Com isso a notificacao mostra o botao "Bater agora" (check-in sem abrir o app). */
+  challengeId?: string;
+};
 
 /** Envia pra todos os devices dos usuarios. Limpa subscription morta (404/410). */
 export async function sendTo(userIds: string[], payload: Payload): Promise<number> {
