@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
-import { resolveChallenge, todayState, weekScore } from "@/lib/streak";
+import { challengeHistory, resolveChallenge, todayState, weekScore } from "@/lib/streak";
 import { today, weekStart } from "@/lib/day";
 
 /** GET: desafios do casal, com streak apurada e estado de hoje */
@@ -18,7 +18,7 @@ export async function GET() {
   const challenges = await Promise.all(
     list.map(async ({ id }) => {
       const ch = await resolveChallenge(id); // apura dias fechados na leitura
-      return { ...ch, today: await todayState(id) };
+      return { ...ch, today: await todayState(id), history: await challengeHistory(id) };
     })
   );
 

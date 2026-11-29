@@ -89,3 +89,31 @@ export async function weekScore(coupleId: string, fromDay: string) {
   });
   return rows.map((r) => ({ userId: r.userId, checkIns: r._count.id }));
 }
+
+/** Historico do desafio por dia: quantos bateram de quantos. Base do heatmap. */
+export async function challengeHistory(challengeId: string) {
+  const ch = await prisma.challenge.findUniqueOrThrow({
+    where: { id: challengeId },
+    include: { couple: { select: { timezone: true, members: { select: { id: true } } } } },
+  });
+
+  const total = ch.couple.members.length;
+  const todayKey = today(ch.couple.timezone);
+  const endDay = addDays(ch.startDay, ch.durationDays - 1);
+  const to = todayKey < endDay ? todayKey : endDay;
+  if (ch.startDay > to) return [];
+
+  const rows = await prisma.checkIn.groupBy({
+    by: ["day"],
+    where: { challengeId, day: { gte: ch.startDay, lte: to } },
+    _count: { userId: true },
+  });
+  const byDay = new Map(rows.map((r) => [r.day, r._count.userId]));
+
+  return daysBetween(ch.startDay, to).map((day) => ({
+    day,
+    done: byDay.get(day) ?? 0,
+    total,
+    isToday: day === todayKey,
+  }));
+}

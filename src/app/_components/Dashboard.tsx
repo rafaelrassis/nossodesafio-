@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { PRESETS } from "@/lib/presets";
 
 type Member = { id: string; name: string; checkedIn: boolean };
+type HistoryDay = { day: string; done: number; total: number; isToday: boolean };
+type WeekRow = { userId: string; checkIns: number };
 type Challenge = {
   id: string;
   title: string;
@@ -13,6 +15,7 @@ type Challenge = {
   durationDays: number;
   freezesLeft: number;
   today: { day: string; members: Member[]; dayComplete: boolean; atRisk: boolean };
+  history: HistoryDay[];
 };
 type Couple = { id: string; inviteCode: string; members: { id: string; name: string }[] };
 type User = { id: string; name: string; coupleId: string | null };
@@ -23,6 +26,7 @@ export default function Dashboard() {
   const [user, setUser] = useState<User | null>(null);
   const [couple, setCouple] = useState<Couple | null>(null);
   const [challenges, setChallenges] = useState<Challenge[]>([]);
+  const [week, setWeek] = useState<WeekRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -49,7 +53,11 @@ export default function Dashboard() {
     if (!user) return;
     const c = await api("/api/couple").then((r) => r.json());
     setCouple(c.couple);
-    if (c.couple) setChallenges((await api("/api/challenges").then((r) => r.json())).challenges);
+    if (c.couple) {
+      const d = await api("/api/challenges").then((r) => r.json());
+      setChallenges(d.challenges ?? []);
+      setWeek(d.week ?? []);
+    }
   }, [user, api]);
 
   useEffect(() => { refresh(); }, [refresh]);
@@ -155,6 +163,7 @@ export default function Dashboard() {
             >
               {me?.checkedIn ? "Desfazer check-in" : "Bater o dia"}
             </button>
+            <Heatmap days={c.history} />
             {c.today.atRisk && !me?.checkedIn && (
               <p style={{ fontSize: 12, color: "#c2410c", margin: "8px 0 0" }}>
                 A streak de {c.currentStreak} dias cai se vocês não baterem hoje.
@@ -163,6 +172,20 @@ export default function Dashboard() {
           </section>
         );
       })}
+
+      {!alone && week.length > 0 && challenges.length > 0 && (
+        <section style={card(false)}>
+          <strong style={{ fontSize: 14 }}>Esta semana</strong>
+          <div style={{ display: "flex", gap: 16, marginTop: 8, fontSize: 13 }}>
+            {couple.members.map((m) => (
+              <span key={m.id}>
+                {m.id === user.id ? "você" : m.name}:{" "}
+                <strong>{week.find((w) => w.userId === m.id)?.checkIns ?? 0}</strong> check-ins
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
 
       <h2 style={{ fontSize: 16, marginTop: 28 }}>Começar um desafio</h2>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -186,6 +209,26 @@ export default function Dashboard() {
         ))}
       </div>
     </>
+  );
+}
+
+function Heatmap({ days }: { days: HistoryDay[] }) {
+  if (!days.length) return null;
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 3, margin: "10px 0 2px" }}>
+      {days.map((d) => (
+        <span
+          key={d.day}
+          title={`${d.day} — ${d.done}/${d.total}`}
+          style={{
+            width: 13, height: 13, borderRadius: 3,
+            background: d.total > 0 && d.done >= d.total ? "#e11d48" : d.done > 0 ? "#fbcfe8" : "#f1f1f1",
+            outline: d.isToday ? "2px solid #9ca3af" : undefined,
+            outlineOffset: 1,
+          }}
+        />
+      ))}
+    </div>
   );
 }
 
