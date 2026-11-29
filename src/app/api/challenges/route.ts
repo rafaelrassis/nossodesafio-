@@ -1,0 +1,51 @@
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/auth";
+import { resolveChallenge, todayState, weekScore } from "@/lib/streak";
+import { today, weekStart } from "@/lib/day";
+
+/** GET: desafios do casal, com streak apurada e estado de hoje */
+export async function GET() {
+  const user = await requireUser();
+  if (!user.coupleId) return NextResponse.json({ challenges: [], week: [] });
+
+  const list = await prisma.challenge.findMany({
+    where: { coupleId: user.coupleId },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+
+  const challenges = await Promise.all(
+    list.map(async ({ id }) => {
+      const ch = await resolveChallenge(id); // apura dias fechados na leitura
+      return { ...ch, today: await todayState(id) };
+    })
+  );
+
+  const tz = user.couple?.timezone;
+  return NextResponse.json({
+    challenges,
+    week: await weekScore(user.coupleId, weekStart(today(tz))),
+  });
+}
+
+/** POST: cria desafio */
+export async function POST(req: Request) {
+  const user = await requireUser();
+  if (!user.coupleId) return NextResponse.json({ error: "Sem casal" }, { status: 400 });
+
+  const body = await req.json();
+  if (!body.title) return NextResponse.json({ error: "Titulo obrigatorio" }, { status: 400 });
+
+  const challenge = await prisma.challenge.create({
+    data: {
+      coupleId: user.coupleId,
+      title: body.title,
+      description: body.description ?? null,
+      category: body.category ?? "CUSTOM",
+      durationDays: Number(body.durationDays) || 30,
+      startDay: body.startDay ?? today(user.couple?.timezone),
+    },
+  });
+  return NextResponse.json({ challenge }, { status: 201 });
+}

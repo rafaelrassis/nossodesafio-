@@ -1,0 +1,85 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String    @id @default(cuid())
+  email     String    @unique
+  name      String
+  coupleId  String?
+  couple    Couple?   @relation(fields: [coupleId], references: [id], onDelete: SetNull)
+  checkIns  CheckIn[]
+  createdAt DateTime  @default(now())
+
+  @@index([coupleId])
+}
+
+model Couple {
+  id         String      @id @default(cuid())
+  inviteCode String      @unique
+  timezone   String      @default("America/Sao_Paulo")
+  startedAt  DateTime    @default(now())
+  members    User[]
+  challenges Challenge[]
+}
+
+enum ChallengeStatus {
+  ACTIVE
+  COMPLETED
+  FAILED
+}
+
+enum ChallengeCategory {
+  FITNESS
+  FINANCE
+  CONNECTION
+  HEALTH
+  LEARNING
+  CUSTOM
+}
+
+model Challenge {
+  id           String            @id @default(cuid())
+  coupleId     String
+  couple       Couple            @relation(fields: [coupleId], references: [id], onDelete: Cascade)
+  title        String
+  description  String?
+  category     ChallengeCategory @default(CUSTOM)
+  durationDays Int               @default(30)
+  // dia local (YYYY-MM-DD) em que o desafio comeca a valer
+  startDay     String
+  status       ChallengeStatus   @default(ACTIVE)
+
+  // streak compartilhada: so avanca se OS DOIS baterem no dia
+  currentStreak   Int     @default(0)
+  bestStreak      Int     @default(0)
+  completedDays   Int     @default(0)
+  freezesLeft     Int     @default(1)
+  // ultimo dia local ja apurado pelo resolver
+  lastResolvedDay String?
+
+  checkIns  CheckIn[]
+  createdAt DateTime  @default(now())
+
+  @@index([coupleId, status])
+}
+
+model CheckIn {
+  id          String    @id @default(cuid())
+  challengeId String
+  challenge   Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // dia local YYYY-MM-DD — evita bug de fuso ao fechar o dia
+  day         String
+  note        String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([challengeId, userId, day])
+  @@index([challengeId, day])
+}
