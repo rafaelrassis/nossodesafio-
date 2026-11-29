@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireUser } from "@/lib/auth";
+import { currentUser, unauthorized } from "@/lib/auth";
 import { generateInviteCode } from "@/lib/invite";
 
 /** GET: meu casal + codigo de convite */
 export async function GET() {
-  const user = await requireUser();
+  const user = await currentUser();
+  if (!user) return unauthorized();
   if (!user.coupleId) return NextResponse.json({ couple: null });
 
   const couple = await prisma.couple.findUnique({
@@ -17,7 +18,8 @@ export async function GET() {
 
 /** POST: cria o casal e gera o codigo de convite */
 export async function POST() {
-  const user = await requireUser();
+  const user = await currentUser();
+  if (!user) return unauthorized();
   if (user.coupleId) return NextResponse.json({ error: "Ja tem casal" }, { status: 409 });
 
   for (let attempt = 0; attempt < 5; attempt++) {

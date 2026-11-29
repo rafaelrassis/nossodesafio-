@@ -6,14 +6,40 @@ Metas de casal com **streak compartilhada**: o dia só conta se os dois baterem 
 
 ```bash
 npm install
-cp .env.example .env   # aponte pro seu Postgres
+cp .env.example .env            # Postgres + segredos (veja abaixo)
+openssl rand -base64 48         # -> SESSION_SECRET
+npx web-push generate-vapid-keys # -> VAPID_*  (public vai em NEXT_PUBLIC_ tambem)
+openssl rand -hex 32            # -> CRON_SECRET
 npm run db:push
-npm run seed           # imprime o codigo de convite e os userIds
 npm run dev
 ```
 
-O auth é um stub (`src/lib/auth.ts`, header `x-user-id`). No browser:
-`localStorage.setItem("userId", "<id do seed>")` e recarregue.
+## Sessão
+
+Cookie `nd_session` httpOnly, assinado com HMAC-SHA256 (`src/lib/session.ts`).
+Não existe mais header `x-user-id` nem `userId` no localStorage — o cliente
+não escolhe quem é. Sem `SESSION_SECRET` o app não cria usuário (503).
+Próximo passo: Auth.js (magic link) reaproveitando este mesmo cookie,
+pra recuperar conta em outro device.
+
+## Avisos (Web Push)
+
+`src/lib/push.ts` + `public/sw.js`. Dispara quando:
+- um bate e o outro ainda não (no próprio POST do check-in);
+- o par entra na dupla;
+- o par reage ao seu check-in;
+- cron da noite (`/api/cron/remind`, 21:00 BRT) — só pra quem está devendo;
+- a streak cai (`/api/cron/resolve`).
+
+Sem as chaves VAPID nada é enviado (no-op silencioso), o resto funciona.
+
+## Cron (Vercel)
+
+`vercel.json` — horários em UTC:
+- `00:00 UTC` (21:00 BRT) → `/api/cron/remind`
+- `03:20 UTC` (00:20 BRT) → `/api/cron/resolve`
+
+Protegidos por `Authorization: Bearer $CRON_SECRET`. Sem o secret, 401.
 
 ## Como a streak funciona
 

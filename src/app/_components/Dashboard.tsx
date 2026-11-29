@@ -3,7 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { PRESETS } from "@/lib/presets";
 
-type Member = { id: string; name: string; checkedIn: boolean; at: string | null };
+const EMOJIS = ["🔥", "❤️", "👏"] as const;
+const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+
+type Reaction = { emoji: string; userId: string };
+type Member = {
+  id: string; name: string; checkedIn: boolean;
+  checkInId: string | null; at: string | null; note: string | null; reactions: Reaction[];
+};
 type HistoryDay = { day: string; done: number; total: number; counts: boolean; isToday: boolean };
 type WeekRow = { userId: string; checkIns: number };
 type Challenge = {
@@ -23,31 +30,26 @@ type Challenge = {
 type Couple = { id: string; inviteCode: string; members: { id: string; name: string }[] };
 type User = { id: string; name: string; coupleId: string | null };
 
-const KEY = "nossodesafio.userId";
-
 export default function Dashboard() {
   const [user, setUser] = useState<User | null>(null);
   const [couple, setCouple] = useState<Couple | null>(null);
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [week, setWeek] = useState<WeekRow[]>([]);
-  const [now, setNow] = useState(() => Date.now());
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [pushOn, setPushOn] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   const api = useCallback(
     (path: string, init: RequestInit = {}) =>
-      fetch(path, {
-        ...init,
-        headers: { "content-type": "application/json", "x-user-id": user?.id ?? "", ...(init.headers ?? {}) },
-      }),
-    [user?.id]
+      fetch(path, { ...init, headers: { "content-type": "application/json", ...(init.headers ?? {}) } }),
+    []
   );
 
-  // sessao local
+  // sessao vem do cookie httpOnly — o cliente nao escolhe quem e
   useEffect(() => {
-    const id = localStorage.getItem(KEY);
-    if (!id) return setLoading(false);
-    fetch(`/api/users?id=${id}`)
+    fetch("/api/me")
       .then((r) => r.json())
       .then((d) => setUser(d.user))
       .finally(() => setLoading(false));
@@ -72,9 +74,33 @@ export default function Dashboard() {
     return () => clearInterval(t);
   }, []);
 
+  // avisos ja ativos neste device?
+  useEffect(() => {
+    if (!user || typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    navigator.serviceWorker.ready
+      .then((reg) => reg.pushManager.getSubscription())
+      .then((sub) => setPushOn(!!sub))
+      .catch(() => setPushOn(false));
+  }, [user]);
+
   async function run<T>(fn: () => Promise<T>) {
     setBusy(true);
     try { return await fn(); } finally { setBusy(false); }
+  }
+
+  async function enablePush() {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window))
+      return alert("Este navegador não suporta avisos.");
+    if (!VAPID) return alert("Avisos ainda não configurados no servidor (chaves VAPID).");
+
+    if ((await Notification.requestPermission()) !== "granted") return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: base64ToBytes(VAPID),
+    });
+    await api("/api/push/subscribe", { method: "POST", body: JSON.stringify(sub.toJSON()) });
+    setPushOn(true);
   }
 
   if (loading) return <p>Carregando...</p>;
@@ -88,13 +114,11 @@ export default function Dashboard() {
         busy={busy}
         onSubmit={(name) =>
           run(async () => {
-            const { user } = await fetch("/api/users", {
+            const { user: u } = await api("/api/users", {
               method: "POST",
-              headers: { "content-type": "application/json" },
               body: JSON.stringify({ name }),
             }).then((r) => r.json());
-            localStorage.setItem(KEY, user.id);
-            setUser({ ...user, coupleId: null });
+            setUser(u);
           })
         }
       />
@@ -141,9 +165,17 @@ export default function Dashboard() {
         </section>
       )}
 
+      {pushOn === false && (
+        <button style={{ ...chip, width: "100%", marginBottom: 12, padding: 12 }} onClick={() => run(enablePush)}>
+          🔔 Avisar quando meu par bater o dia
+        </button>
+      )}
+
       {challenges.map((c) => {
         const me = c.today.members.find((m) => m.id === user.id);
         const partner = c.today.members.find((m) => m.id !== user.id);
+        const myReaction = partner?.reactions.find((r) => r.userId === user.id)?.emoji ?? null;
+
         return (
           <section key={c.id} style={card(c.today.atRisk)}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
@@ -152,16 +184,63 @@ export default function Dashboard() {
             </div>
             <p style={{ fontSize: 13, color: "#666", margin: "6px 0" }}>
               {c.completedDays}/{c.durationDays} dias · recorde {c.bestStreak}
-              {c.freezesLeft > 0 && " · ❄️ 1 freeze"}
+              {c.freezesLeft > 0 && ` · ❄️ ${c.freezesLeft}`}
             </p>
+
             <div style={{ display: "flex", gap: 10, fontSize: 13, marginBottom: 10 }}>
-              <span>{me?.checkedIn ? "✅" : "⬜"} você{me?.at ? ` ${me.at}` : ""}</span>
+              <span>
+                {me?.checkedIn ? "✅" : "⬜"} você{me?.at ? ` ${me.at}` : ""}
+                {me?.reactions.length ? ` ${me.reactions.map((r) => r.emoji).join("")}` : ""}
+              </span>
               <span>
                 {partner
                   ? `${partner.checkedIn ? "✅" : "⬜"} ${partner.name}${partner.at ? ` ${partner.at}` : ""}`
                   : "⏳ aguardando seu par"}
               </span>
             </div>
+
+            {partner?.note && (
+              <p style={{ fontSize: 13, background: "#f9fafb", borderRadius: 8, padding: "8px 10px", margin: "0 0 10px" }}>
+                “{partner.note}”
+              </p>
+            )}
+
+            {partner?.checkedIn && partner.checkInId && (
+              <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+                {EMOJIS.map((e) => (
+                  <button
+                    key={e}
+                    disabled={busy}
+                    style={{ ...chip, background: myReaction === e ? "#ffe4e6" : "#fff" }}
+                    onClick={() =>
+                      run(async () => {
+                        await api(`/api/checkins/${partner.checkInId}/reaction`, {
+                          method: "POST",
+                          body: JSON.stringify({ emoji: e }),
+                        });
+                        refresh();
+                      })
+                    }
+                  >
+                    {e}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!me?.checkedIn && (
+              <input
+                value={notes[c.id] ?? ""}
+                onChange={(e) => setNotes((n) => ({ ...n, [c.id]: e.target.value }))}
+                placeholder="como foi hoje? (opcional)"
+                maxLength={280}
+                style={{
+                  width: "100%", padding: 10, fontSize: 14, marginBottom: 8,
+                  borderRadius: 10, border: "1px solid #ddd", boxSizing: "border-box",
+                }}
+              />
+            )}
+
             <button
               style={btn(!!me?.checkedIn)}
               disabled={busy}
@@ -169,15 +248,18 @@ export default function Dashboard() {
                 run(async () => {
                   await api(`/api/challenges/${c.id}/checkin`, {
                     method: me?.checkedIn ? "DELETE" : "POST",
-                    body: me?.checkedIn ? undefined : "{}",
+                    body: me?.checkedIn ? undefined : JSON.stringify({ note: notes[c.id] ?? null }),
                   });
+                  setNotes((n) => ({ ...n, [c.id]: "" }));
                   refresh();
                 })
               }
             >
               {me?.checkedIn ? "Desfazer check-in" : "Bater o dia"}
             </button>
+
             <Heatmap days={c.history} />
+
             {c.today.solo ? (
               <p style={{ fontSize: 12, color: "#9a3412", margin: "8px 0 0" }}>
                 Sozinho o dia não conta. Chame seu par com o código acima.
@@ -189,6 +271,10 @@ export default function Dashboard() {
             ) : me?.checkedIn && partner && !partner.checkedIn ? (
               <p style={{ fontSize: 12, color: "#666", margin: "8px 0 0" }}>
                 Você já bateu. Falta {partner.name} · {timeLeft(c.today.endsAt, now)}
+              </p>
+            ) : c.today.dayComplete ? (
+              <p style={{ fontSize: 12, color: "#15803d", margin: "8px 0 0" }}>
+                Dia fechado pelos dois. 🔥
               </p>
             ) : c.today.atRisk ? (
               <p style={{ fontSize: 12, color: "#c2410c", margin: "8px 0 0" }}>
@@ -234,8 +320,28 @@ export default function Dashboard() {
           </button>
         ))}
       </div>
+
+      <button
+        style={{ ...chip, marginTop: 24, color: "#999", border: "none", background: "none", padding: 0, fontSize: 12 }}
+        onClick={() =>
+          run(async () => {
+            await api("/api/me", { method: "DELETE" });
+            location.reload();
+          })
+        }
+      >
+        sair deste device
+      </button>
     </>
   );
+}
+
+function base64ToBytes(b64: string) {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
 }
 
 function timeLeft(endsAt: string, now: number): string {

@@ -70,7 +70,7 @@ export async function resolveChallenge(challengeId: string) {
   });
 }
 
-/** Estado do dia de hoje: quem ja bateu, a que hora, e quanto falta pra virar. */
+/** Estado do dia de hoje: quem bateu, a que hora, com que nota e que reacoes. */
 export async function todayState(challengeId: string) {
   const ch = await prisma.challenge.findUniqueOrThrow({
     where: { id: challengeId },
@@ -81,15 +81,29 @@ export async function todayState(challengeId: string) {
   const day = today(tz);
   const done = await prisma.checkIn.findMany({
     where: { challengeId, day },
-    select: { userId: true, createdAt: true },
+    select: {
+      id: true, userId: true, note: true, createdAt: true,
+      reactions: { select: { emoji: true, userId: true } },
+    },
   });
-  const at = new Map(done.map((c) => [c.userId, hourMinute(c.createdAt, tz)]));
+  type TodayCheckIn = {
+    id: string; userId: string; note: string | null; createdAt: Date;
+    reactions: { emoji: string; userId: string }[];
+  };
+  const byUser = new Map<string, TodayCheckIn>(done.map((c) => [c.userId, c]));
 
-  const members = ch.couple.members.map((m) => ({
-    ...m,
-    checkedIn: at.has(m.id),
-    at: at.get(m.id) ?? null,
-  }));
+  const members = ch.couple.members.map((m) => {
+    const c = byUser.get(m.id);
+    return {
+      ...m,
+      checkedIn: !!c,
+      checkInId: c?.id ?? null,
+      at: c ? hourMinute(c.createdAt, tz) : null,
+      note: c?.note ?? null,
+      reactions: c?.reactions ?? [],
+    };
+  });
+
   const solo = members.length < MIN_MEMBERS;
   const allIn = members.every((m) => m.checkedIn);
 

@@ -14,6 +14,8 @@ model User {
   coupleId  String?
   couple    Couple?   @relation(fields: [coupleId], references: [id], onDelete: SetNull)
   checkIns  CheckIn[]
+  reactions Reaction[]
+  pushSubs  PushSubscription[]
   createdAt DateTime  @default(now())
 
   @@index([coupleId])
@@ -78,8 +80,35 @@ model CheckIn {
   // dia local YYYY-MM-DD — evita bug de fuso ao fechar o dia
   day         String
   note        String?
+  reactions   Reaction[]
   createdAt   DateTime  @default(now())
 
   @@unique([challengeId, userId, day])
   @@index([challengeId, day])
+}
+
+/** Reacao do par no check-in do outro. Reciprocidade: o barato que faz voltar. */
+model Reaction {
+  id        String   @id @default(cuid())
+  checkInId String
+  checkIn   CheckIn  @relation(fields: [checkInId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String
+  createdAt DateTime @default(now())
+
+  @@unique([checkInId, userId])
+  @@index([checkInId])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }

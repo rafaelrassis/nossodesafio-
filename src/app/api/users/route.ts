@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { setSession } from "@/lib/session";
 
 /**
- * POC: cria um usuario so com o nome. Sem senha, sem e-mail.
- * O vinculo real e o codigo de convite do casal.
- * TODO: Auth.js (magic link) antes de abrir pra publico.
+ * Cria o usuario so com o nome e abre a sessao em cookie httpOnly.
+ * Sem senha e sem e-mail: o vinculo real e o codigo de convite do casal.
+ * TODO: Auth.js (magic link) pra recuperar conta em outro device.
  */
 export async function POST(req: Request) {
   const { name } = (await req.json()) as { name?: string };
@@ -13,17 +14,14 @@ export async function POST(req: Request) {
   const user = await prisma.user.create({
     data: { name: name.trim().slice(0, 40), email: `poc-${crypto.randomUUID()}@nossodesafio.local` },
   });
-  return NextResponse.json({ user: { id: user.id, name: user.name } }, { status: 201 });
-}
 
-/** GET ?id= : recupera o usuario salvo no localStorage */
-export async function GET(req: Request) {
-  const id = new URL(req.url).searchParams.get("id");
-  if (!id) return NextResponse.json({ user: null });
-
-  const user = await prisma.user.findUnique({
-    where: { id },
-    select: { id: true, name: true, coupleId: true },
-  });
-  return NextResponse.json({ user });
+  try {
+    await setSession(user.id);
+  } catch {
+    return NextResponse.json(
+      { error: "Servidor sem SESSION_SECRET configurado" },
+      { status: 503 }
+    );
+  }
+  return NextResponse.json({ user: { id: user.id, name: user.name, coupleId: null } }, { status: 201 });
 }
