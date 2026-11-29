@@ -13,9 +13,17 @@ type Member = {
 };
 type HistoryDay = { day: string; done: number; total: number; counts: boolean; isToday: boolean };
 type WeekRow = { userId: string; checkIns: number };
+type Level = { label: string; freezes: number; nextLabel: string | null; nextAt: number | null };
+type Progress = {
+  totalDays: number; bestStreakEver: number; challengesDone: number;
+  reactions: number; level: Level;
+};
 type Challenge = {
   id: string;
   title: string;
+  status: "ACTIVE" | "COMPLETED" | "FAILED";
+  category: string;
+  summary: { checkIns: number; reactions: number } | null;
   currentStreak: number;
   bestStreak: number;
   completedDays: number;
@@ -35,6 +43,7 @@ export default function Dashboard() {
   const [couple, setCouple] = useState<Couple | null>(null);
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [week, setWeek] = useState<WeekRow[]>([]);
+  const [progress, setProgress] = useState<Progress | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [pushOn, setPushOn] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
@@ -63,6 +72,7 @@ export default function Dashboard() {
       const d = await api("/api/challenges").then((r) => r.json());
       setChallenges(d.challenges ?? []);
       setWeek(d.week ?? []);
+      setProgress(d.progress ?? null);
     }
   }, [user, api]);
 
@@ -171,7 +181,68 @@ export default function Dashboard() {
         </button>
       )}
 
+      {progress && progress.totalDays > 0 && (
+        <section style={{ ...card(false), display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+          <span style={{ fontSize: 14 }}>
+            <strong>{progress.level.label}</strong> · {progress.totalDays} dias juntos
+          </span>
+          <span style={{ fontSize: 12, color: "#888" }}>
+            {progress.level.nextAt !== null
+              ? `faltam ${progress.level.nextAt - progress.totalDays} pro ${progress.level.nextLabel}`
+              : "nível máximo"}
+          </span>
+        </section>
+      )}
+
       {challenges.map((c) => {
+        // fechamento: o que o casal leva do desafio e o motivo do dia 31
+        if (c.status !== "ACTIVE")
+          return (
+            <section key={c.id} style={{ ...card(false), background: "#fff7ed", borderColor: "#fed7aa" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <strong>🏆 {c.title}</strong>
+                <span style={{ fontSize: 12, color: "#9a3412" }}>fechado</span>
+              </div>
+              <p style={{ fontSize: 13, color: "#666", margin: "6px 0" }}>
+                {c.completedDays}/{c.durationDays} dias juntos · recorde {c.bestStreak}
+                {c.summary ? ` · ${c.summary.reactions} reações` : ""}
+              </p>
+              <Heatmap days={c.history} />
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button
+                  style={{ ...btn(false), marginBottom: 0 }}
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      await api("/api/challenges", {
+                        method: "POST",
+                        body: JSON.stringify({
+                          title: c.title, category: c.category, durationDays: c.durationDays,
+                        }),
+                      });
+                      await api(`/api/challenges/${c.id}/archive`, { method: "POST" });
+                      refresh();
+                    })
+                  }
+                >
+                  Repetir
+                </button>
+                <button
+                  style={{ ...btn(true), marginBottom: 0 }}
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      await api(`/api/challenges/${c.id}/archive`, { method: "POST" });
+                      refresh();
+                    })
+                  }
+                >
+                  Arquivar
+                </button>
+              </div>
+            </section>
+          );
+
         const me = c.today.members.find((m) => m.id === user.id);
         const partner = c.today.members.find((m) => m.id !== user.id);
         const myReaction = partner?.reactions.find((r) => r.userId === user.id)?.emoji ?? null;
@@ -297,6 +368,14 @@ export default function Dashboard() {
             ))}
           </div>
         </section>
+      )}
+
+      {progress && progress.challengesDone > 0 && (
+        <p style={{ fontSize: 12, color: "#888", marginTop: 16 }}>
+          {progress.challengesDone} desafio{progress.challengesDone > 1 ? "s" : ""} concluído
+          {progress.challengesDone > 1 ? "s" : ""} · melhor streak {progress.bestStreakEver} dias ·{" "}
+          {progress.reactions} reações trocadas
+        </p>
       )}
 
       <h2 style={{ fontSize: 16, marginTop: 28 }}>Começar um desafio</h2>

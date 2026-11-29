@@ -5,7 +5,61 @@ import { addDays, dayEndsAt, daysBetween, hourMinute, today } from "./day";
 export const MIN_MEMBERS = 2;
 /** Ganha 1 freeze a cada 15 dias de streak, ate o teto. */
 const FREEZE_EVERY = 15;
-const FREEZE_MAX = 2;
+const FREEZE_MAX = 3;
+
+/**
+ * Niveis do casal por dias completos acumulados. Dao o freeze inicial
+ * do proximo desafio — e o motivo pro dia 31 existir.
+ */
+export const LEVELS = [
+  { min: 0, label: "Bronze", freezes: 1 },
+  { min: 30, label: "Prata", freezes: 2 },
+  { min: 100, label: "Ouro", freezes: 2 },
+  { min: 365, label: "Diamante", freezes: 3 },
+] as const;
+
+export function levelFor(totalDays: number) {
+  let i = 0;
+  for (let k = 0; k < LEVELS.length; k++) if (totalDays >= LEVELS[k].min) i = k;
+  const next = LEVELS[i + 1];
+  return {
+    label: LEVELS[i].label,
+    freezes: LEVELS[i].freezes,
+    nextLabel: next?.label ?? null,
+    nextAt: next?.min ?? null,
+  };
+}
+
+/** Progressao do casal: o que sobrevive ao fim de um desafio. */
+export async function coupleProgress(coupleId: string) {
+  const [agg, challengesDone, reactions] = await Promise.all([
+    prisma.challenge.aggregate({
+      where: { coupleId },
+      _sum: { completedDays: true },
+      _max: { bestStreak: true },
+    }),
+    prisma.challenge.count({ where: { coupleId, status: "COMPLETED" } }),
+    prisma.reaction.count({ where: { checkIn: { challenge: { coupleId } } } }),
+  ]);
+
+  const totalDays = agg._sum.completedDays ?? 0;
+  return {
+    totalDays,
+    bestStreakEver: agg._max.bestStreak ?? 0,
+    challengesDone,
+    reactions,
+    level: levelFor(totalDays),
+  };
+}
+
+/** Numeros do fechamento de um desafio. */
+export async function challengeSummary(challengeId: string) {
+  const [checkIns, reactions] = await Promise.all([
+    prisma.checkIn.count({ where: { challengeId } }),
+    prisma.reaction.count({ where: { checkIn: { challengeId } } }),
+  ]);
+  return { checkIns, reactions };
+}
 
 /**
  * Nucleo do produto: a streak e COMPARTILHADA.

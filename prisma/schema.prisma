@@ -64,11 +64,14 @@ model Challenge {
   freezesLeft     Int     @default(1)
   // ultimo dia local ja apurado pelo resolver
   lastResolvedDay String?
+  // desafio tirado da tela depois do fechamento (nao apaga o historico)
+  archivedAt      DateTime?
 
   checkIns  CheckIn[]
   createdAt DateTime  @default(now())
 
   @@index([coupleId, status])
+  @@index([coupleId, archivedAt])
 }
 
 model CheckIn {

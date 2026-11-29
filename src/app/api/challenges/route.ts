@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { currentUser, unauthorized } from "@/lib/auth";
-import { challengeHistory, resolveChallenge, todayState, weekScore } from "@/lib/streak";
+import {
+  challengeHistory, challengeSummary, coupleProgress,
+  resolveChallenge, todayState, weekScore,
+} from "@/lib/streak";
 import { today, weekStart } from "@/lib/day";
 
 /** GET: desafios do casal, com streak apurada e estado de hoje */
@@ -11,7 +14,7 @@ export async function GET() {
   if (!user.coupleId) return NextResponse.json({ challenges: [], week: [] });
 
   const list = await prisma.challenge.findMany({
-    where: { coupleId: user.coupleId },
+    where: { coupleId: user.coupleId, archivedAt: null },
     orderBy: { createdAt: "desc" },
     select: { id: true },
   });
@@ -19,7 +22,12 @@ export async function GET() {
   const challenges = await Promise.all(
     list.map(async ({ id }) => {
       const ch = await resolveChallenge(id); // apura dias fechados na leitura
-      return { ...ch, today: await todayState(id), history: await challengeHistory(id) };
+      return {
+        ...ch,
+        today: await todayState(id),
+        history: await challengeHistory(id),
+        summary: ch.status === "COMPLETED" ? await challengeSummary(id) : null,
+      };
     })
   );
 
@@ -27,6 +35,7 @@ export async function GET() {
   return NextResponse.json({
     challenges,
     week: await weekScore(user.coupleId, weekStart(today(tz))),
+    progress: await coupleProgress(user.coupleId),
   });
 }
 
@@ -39,9 +48,13 @@ export async function POST(req: Request) {
   const body = await req.json();
   if (!body.title) return NextResponse.json({ error: "Titulo obrigatorio" }, { status: 400 });
 
+  // o freeze inicial e o que o casal carrega de um desafio pro outro
+  const { level } = await coupleProgress(user.coupleId);
+
   const challenge = await prisma.challenge.create({
     data: {
       coupleId: user.coupleId,
+      freezesLeft: level.freezes,
       title: body.title,
       description: body.description ?? null,
       category: body.category ?? "CUSTOM",

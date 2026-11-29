@@ -58,8 +58,18 @@ Protegidos por `Authorization: Bearer $CRON_SECRET`. Sem o secret, 401.
 - idempotente via `lastResolvedDay`;
 - dias são `string` YYYY-MM-DD no fuso do casal — sem bug de virada de dia.
 
+## Progressão
+
+O que sobrevive ao fim de um desafio (`coupleProgress` em `src/lib/streak.ts`):
+
+- nível do casal por dias completos acumulados — Bronze 0, Prata 30, Ouro 100, Diamante 365;
+- o nível define o `freezesLeft` inicial do próximo desafio (1 / 2 / 2 / 3), teto 3;
+- desafio `COMPLETED` vira tela de fechamento com "Repetir" ou "Arquivar";
+- `archivedAt` tira da tela sem apagar histórico — os dias continuam contando no nível.
+
 ## Próximos passos
 
-1. Auth de verdade (Auth.js + magic link).
-2. Cron diário (Vercel Cron → `resolveChallenge`) + push "seu par já bateu, falta você".
-3. Monetização: pacotes de desafio premium.
+1. Auth.js (magic link) pra recuperar conta em outro device.
+2. Freeze manual: hoje é automático e invisível.
+3. Desafio customizado (hoje só presets) e timezone do casal na UI.
+4. Monetização: pacotes de desafio premium.
